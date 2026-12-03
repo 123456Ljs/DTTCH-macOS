@@ -41,6 +41,24 @@ jobs:
                   raise SystemExit('Missing vendored Flutter package: '+path)
           PY
           git apply --check --verbose .github/patches/flutter_3.44_pubspec.lock.diff
+      - name: Repair portable libyuv source retrieval
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('res/vcpkg/libyuv/portfile.cmake')
+          s = p.read_text(encoding='utf-8-sig')
+          old = 'vcpkg_extract_source_archive(SOURCE_PATH ARCHIVE "C:/Dev/vcpkg/downloads/libyuv-0faf8dd0e004520a61a603a4d2996d5ecc80dc3f.tar.gz" NO_REMOVE_ONE_LEVEL PATCHES fix-cmakelists.patch)'
+          new = 'vcpkg_from_git(\n    OUT_SOURCE_PATH SOURCE_PATH\n    URL "https://chromium.googlesource.com/libyuv/libyuv"\n    REF 0faf8dd0e004520a61a603a4d2996d5ecc80dc3f\n    PATCHES fix-cmakelists.patch\n)'
+          if s.count(old) == 1:
+              p.write_text(s.replace(old, new), encoding='utf-8')
+          elif new not in s or old in s:
+              raise SystemExit('Unexpected libyuv portfile; inspect before building')
+          import re
+          for f in Path('res/vcpkg').rglob('*.cmake'):
+              if re.search(r'[A-Za-z]:[/\\]Dev[/\\]', f.read_text(encoding='utf-8-sig')):
+                  raise SystemExit('Windows build path remains: '+str(f))
+          print('Portable libyuv source retrieval configured')
+          PY
       - name: Install dependencies
         run: |
           brew install llvm cmake pkg-config gnu-sed
