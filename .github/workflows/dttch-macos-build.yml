@@ -14,6 +14,18 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
+      - name: Verify restored source files
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          required = ['src/server/audio_service.rs', 'src/server/audio_service/audio_capture.rs', 'src/server/audio_service/audio_capture_encoder.rs', 'src/server/audio_service/audio_capture_encoder_tests.rs', 'src/server/audio_service/audio_capture_error.rs', 'src/server/audio_service/audio_capture_queue.rs', 'src/server/audio_service/audio_capture_queue_tests.rs', 'src/server/clipboard_service.rs', 'src/server/connection.rs', 'src/server/connection/trusted_devices.rs', 'src/server/dbus.rs', 'src/server/display_service.rs', 'src/server/drm_capturer.rs', 'src/server/drm_cursor_theme.rs', 'src/server/input_service.rs', 'src/server/login_failure_check.rs', 'src/server/port_forward_mux.rs', 'src/server/portable_service.rs', 'src/server/printer_service.rs', 'src/server/rdp_input.rs', 'src/server/service.rs', 'src/server/terminal_helper.rs', 'src/server/terminal_service.rs', 'src/server/uinput.rs', 'src/server/uinput/layout.rs', 'src/server/uinput/layout/cache.rs', 'src/server/uinput/layout/source.rs', 'src/server/uinput/layout/source/ibus.rs', 'src/server/uinput/layout/wayland.rs', 'src/server/uinput/layout/xwayland.rs', 'src/server/video_qos.rs', 'src/server/video_qos/tests/adaptation.rs', 'src/server/video_qos/tests/baseline.rs', 'src/server/video_qos/tests/jitter.rs', 'src/server/video_qos/tests/recovery.rs', 'src/server/video_qos/tests/sim.rs', 'src/server/video_qos/tests/smoke.rs', 'src/server/video_qos/tests/startup.rs', 'src/server/video_service.rs', 'src/server/video_service/static_refresh.rs', 'src/server/video_service/static_refresh/error_tests.rs', 'src/server/wayland.rs', 'res/mac-tray-dark-x2.png', 'res/mac-tray-light-x2.png']
+          tracked = set(subprocess.check_output(["git", "ls-files"], text=True).splitlines())
+          missing = [p for p in required if p not in tracked or not Path(p).is_file()]
+          if missing:
+              raise SystemExit("Missing files: " + ", ".join(missing))
+          print(f"Verified {len(required)} restored files")
+          PY
       - name: Preflight source and repair lockfile
         shell: bash
         run: |
@@ -78,23 +90,77 @@ jobs:
           flutter-version: '3.44.9'
           channel: stable
           architecture: arm64
+          cache: true
       - name: Validate Flutter dependencies before native build
         run: |
           flutter config --no-enable-swift-package-manager
           cd flutter
           flutter pub get --enforce-lockfile
+      - name: Restore Cargo cache
+        id: cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-expand
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: cargo-arm64-rust181-tools-v1-${{ hashFiles('Cargo.lock') }}
       - name: Install Rust
         run: |
           rustup toolchain install 1.81 --component rustfmt
           rustup default 1.81
-          cargo install cargo-expand --version 1.0.95 --locked
-          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          command -v cargo-expand >/dev/null || cargo install cargo-expand --version 1.0.95 --locked
+          command -v flutter_rust_bridge_codegen >/dev/null || cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+      - name: Save Cargo tools cache
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-expand
+            ~/.cargo/bin/flutter_rust_bridge_codegen
+          key: cargo-arm64-rust181-tools-v1-${{ hashFiles('Cargo.lock') }}
       - name: Setup vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
           git -C "$HOME/vcpkg" checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
           "$HOME/vcpkg/bootstrap-vcpkg.sh"
           echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
+      - name: Restore vcpkg binary cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/dttch-vcpkg
+          key: vcpkg-arm64-macos15-xcode164-nasm21603-9e593bb-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**') }}
+      - name: Install native dependencies
+        run: |
+          mkdir -p "$HOME/.cache/dttch-vcpkg"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$HOME/.cache/dttch-vcpkg,readwrite" >> "$GITHUB_ENV"
+          export VCPKG_BINARY_SOURCES="clear;files,$HOME/.cache/dttch-vcpkg,readwrite"
+          export MACOSX_DEPLOYMENT_TARGET=12.3
+          export VCPKG_DEFAULT_TRIPLET=arm64-osx VCPKG_DEFAULT_HOST_TRIPLET=arm64-osx
+          export PATH="$(brew --prefix llvm)/bin:$PATH"
+          export LIBCLANG_PATH="$(brew --prefix llvm)/lib"
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+      - name: Save vcpkg binary cache
+        uses: actions/cache/save@v4
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cache/dttch-vcpkg
+          key: vcpkg-arm64-macos15-xcode164-nasm21603-9e593bb-v1-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'res/vcpkg/**') }}
+      - name: Enable Rust precheck in build script
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('Build-macOS.sh')
+          s = p.read_text()
+          marker = 'python3 build.py --flutter --hwcodec --unix-file-copy-paste "${extra[@]}"'
+          assert s.count(marker) == 1, 'Unexpected build script'
+          s = s.replace(marker, 'cargo check --locked --release --features hwcodec,flutter,unix-file-copy-paste,screencapturekit\n' + marker)
+          p.write_text(s)
+          PY
       - name: Build DTTCH
         run: |
           uname -m
