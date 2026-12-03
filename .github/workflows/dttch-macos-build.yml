@@ -1,104 +1,94 @@
-
 name: DTTCH macOS Build
-
 on:
   workflow_dispatch:
-
 permissions:
   contents: read
-
 jobs:
   build-arm64:
     name: Build DTTCH macOS ARM64
     runs-on: macos-15
     timeout-minutes: 180
-
     env:
       PUB_HOSTED_URL: https://pub.dev
       FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
-
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-
+      - name: Preflight source and repair lockfile
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          for name in ['Build-macOS.sh','Build-DMG.sh','Cargo.lock','libs/hbb_common/src/config.rs','vendor/rust-webm/Cargo.toml','flutter/pubspec_overrides.yaml']:
+              if not Path(name).is_file():
+                  raise SystemExit('Missing source: '+name)
+          p = Path('flutter/pubspec.lock')
+          s = p.read_text().replace('https://pub.flutter-io.cn','https://pub.dev')
+          m = re.search(r'(?ms)^  google_fonts:\n.*?(?=^  \S|^sdks:)', s)
+          if not m:
+              raise SystemExit('Missing google_fonts lock entry')
+          block = m.group()
+          old = 'df9763500dadba0155373e9cb44e202ce21bd9ed5de6bdbd05c5854e86839cb8'
+          base = 'b1ac0fe2832c9cc95e5e88b57d627c5e68c223b9657f4b96e1487aa9098c7b82'
+          if 'version: "6.3.0"' in block and old in block:
+              s = s[:m.start()] + block.replace(old,base).replace('version: "6.3.0"','version: "6.2.1"') + s[m.end():]
+          elif not ('version: "6.2.1"' in block and base in block):
+              raise SystemExit('Unexpected google_fonts lock entry')
+          p.write_text(s)
+          for path in re.findall(r'^\s+path: (.+)$', Path('flutter/pubspec_overrides.yaml').read_text(), re.M):
+              if not (Path('flutter') / path.strip() / 'pubspec.yaml').is_file():
+                  raise SystemExit('Missing vendored Flutter package: '+path)
+          PY
+          git apply --check --verbose .github/patches/flutter_3.44_pubspec.lock.diff
+      - name: Install dependencies
+        run: |
+          brew install llvm cmake pkg-config gnu-sed
+          command -v pod || brew install cocoapods
+          curl --fail --location --retry 3 https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip -o /tmp/nasm.zip
+          echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  /tmp/nasm.zip' | shasum -a 256 -c -
+          unzip -q /tmp/nasm.zip -d /tmp/dttch-nasm
+          echo '/tmp/dttch-nasm/nasm-2.16.03' >> "$GITHUB_PATH"
+      - name: Apply and verify Flutter compatibility patches
+        run: |
+          export PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH"
+          bash .github/patches/apply_flutter_3.44_source_patches.sh
+          git apply --reverse --check .github/patches/flutter_3.44_pubspec.lock.diff
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.44.9'
           channel: stable
           architecture: arm64
-
-      - name: Install dependencies
+      - name: Validate Flutter dependencies before native build
         run: |
-          brew install llvm cmake pkg-config gnu-sed
-          command -v pod || brew install cocoapods
-          command -v nasm || brew install nasm
-
+          flutter config --no-enable-swift-package-manager
+          cd flutter
+          flutter pub get --enforce-lockfile
       - name: Install Rust
         run: |
-          rustup toolchain install 1.81
+          rustup toolchain install 1.81 --component rustfmt
           rustup default 1.81
           cargo install cargo-expand --version 1.0.95 --locked
           cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
-
       - name: Setup vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
           git -C "$HOME/vcpkg" checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
           "$HOME/vcpkg/bootstrap-vcpkg.sh"
           echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
-
-      - name: Normalize Flutter lockfile
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          p = Path("flutter/pubspec.lock")
-
-          if not p.is_file():
-              raise SystemExit("ERROR: flutter/pubspec.lock not found")
-
-          s = p.read_text(encoding="utf-8")
-          count = s.count("https://pub.flutter-io.cn")
-
-          s = s.replace(
-              "https://pub.flutter-io.cn",
-              "https://pub.dev"
-          )
-
-          p.write_text(s, encoding="utf-8")
-
-          print(f"Normalized {count} Flutter mirror URLs")
-          print("SUCCESS: Flutter lockfile normalization completed")
-          PY
-
-      - name: Check build environment
-        run: |
-          uname -m
-          sw_vers
-          xcodebuild -version
-          flutter --version
-          rustc --version
-          cargo --version
-          pod --version
-          echo "VCPKG_ROOT=$VCPKG_ROOT"
-
       - name: Build DTTCH
         run: |
-          chmod +x Build-macOS.sh
+          uname -m
+          xcodebuild -version
+          nasm --version
           bash Build-macOS.sh
-
       - name: Create DMG
-        run: |
-          chmod +x Build-DMG.sh
-          bash Build-DMG.sh
-
+        run: bash Build-DMG.sh
       - name: Verify DMG
         run: |
-          ls -lh dist/
           test -f dist/DTTCH-macOS-ARM64.dmg
           hdiutil verify dist/DTTCH-macOS-ARM64.dmg
-
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
