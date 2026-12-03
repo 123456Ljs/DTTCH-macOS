@@ -1,0 +1,59 @@
+
+name: DTTCH macOS Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-arm64:
+    name: Build DTTCH macOS ARM64
+    runs-on: macos-15
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.44.9'
+          channel: stable
+          architecture: arm64
+
+      - name: Install dependencies
+        run: |
+          brew install llvm cmake pkg-config gnu-sed
+          command -v pod || brew install cocoapods
+          command -v nasm || brew install nasm
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.81
+          rustup default 1.81
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+
+      - name: Setup vcpkg
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git "$HOME/vcpkg"
+          git -C "$HOME/vcpkg" checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          "$HOME/vcpkg/bootstrap-vcpkg.sh"
+          echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
+
+      - name: Build DTTCH
+        run: bash Build-macOS.sh
+
+      - name: Create DMG
+        run: bash Build-DMG.sh
+
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: DTTCH-macOS-ARM64
+          path: dist/DTTCH-macOS-ARM64.dmg
+          if-no-files-found: error
+          retention-days: 7
