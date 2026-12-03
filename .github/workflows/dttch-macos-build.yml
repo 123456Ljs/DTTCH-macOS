@@ -13,6 +13,10 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 180
 
+    env:
+      PUB_HOSTED_URL: https://pub.dev
+      FLUTTER_STORAGE_BASE_URL: https://storage.googleapis.com
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -44,11 +48,56 @@ jobs:
           "$HOME/vcpkg/bootstrap-vcpkg.sh"
           echo "VCPKG_ROOT=$HOME/vcpkg" >> "$GITHUB_ENV"
 
+      - name: Normalize Flutter lockfile
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("flutter/pubspec.lock")
+
+          if not p.is_file():
+              raise SystemExit("ERROR: flutter/pubspec.lock not found")
+
+          s = p.read_text(encoding="utf-8")
+          count = s.count("https://pub.flutter-io.cn")
+
+          s = s.replace(
+              "https://pub.flutter-io.cn",
+              "https://pub.dev"
+          )
+
+          p.write_text(s, encoding="utf-8")
+
+          print(f"Normalized {count} Flutter mirror URLs")
+          print("SUCCESS: Flutter lockfile normalization completed")
+          PY
+
+      - name: Check build environment
+        run: |
+          uname -m
+          sw_vers
+          xcodebuild -version
+          flutter --version
+          rustc --version
+          cargo --version
+          pod --version
+          echo "VCPKG_ROOT=$VCPKG_ROOT"
+
       - name: Build DTTCH
-        run: bash Build-macOS.sh
+        run: |
+          chmod +x Build-macOS.sh
+          bash Build-macOS.sh
 
       - name: Create DMG
-        run: bash Build-DMG.sh
+        run: |
+          chmod +x Build-DMG.sh
+          bash Build-DMG.sh
+
+      - name: Verify DMG
+        run: |
+          ls -lh dist/
+          test -f dist/DTTCH-macOS-ARM64.dmg
+          hdiutil verify dist/DTTCH-macOS-ARM64.dmg
 
       - name: Upload DMG
         uses: actions/upload-artifact@v4
