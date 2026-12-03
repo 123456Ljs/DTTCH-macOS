@@ -1,0 +1,21 @@
+dependency_overrides:
+  intl: ^0.19.0
+  flutter_plugin_android_lifecycle: 2.0.17
+  dash_chat_2:
+    path: ../vendor/flutter/Dash-Chat-2-bd6b5b41254e57c5bcece202ebfb234de63e6487
+  desktop_multi_window:
+    path: ../vendor/flutter/rustdesk_desktop_multi_window-cddc2e64f8fefce4f80db87b20bcda2dd019bed6
+  dynamic_layouts:
+    path: ../vendor/flutter/dynamic_layouts-24cb88413fa5181d949ddacbb30a65d5c459e7d9
+  flutter_custom_cursor:
+    path: ../vendor/flutter/flutter_custom_cursor-db63b785c38153603e9fb84b50d3ec46f0d7e05e
+  flutter_gpu_texture_renderer:
+    path: ../vendor/flutter/flutter_gpu_texture_renderer-08a471bb8ceccdd50483c81cdfa8b81b07b14b87
+  texture_rgba_renderer:
+    path: ../vendor/flutter/flutter_texture_rgba_renderer-42797e0f03141dc2b585f76c64a13974508058b4
+  uni_links:
+    path: ../vendor/flutter/uni_links-f416118d843a7e9ed117c7bb7bdc2deda5a9e86f/uni_links
+  window_manager:
+    path: ../vendor/flutter/window_manager-cf4aef0512092fad9344a27ffe1c47ad83269dfc
+  window_size:
+    path: ../vendor/flutter/flutter-desktop-embedding-51e67ce047c72b26810b99e8473ddb44612fe356/plugins/window_size
